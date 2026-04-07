@@ -249,6 +249,7 @@ import {
   checkResponseForCacheBreak,
   recordPromptState,
 } from './promptCacheBreakDetection.js'
+import { createShanghaiTechAssistantMessage } from './shanghaitechStart.js'
 import {
   CannotRetryError,
   FallbackTriggeredError,
@@ -1773,6 +1774,134 @@ async function* queryModel(
   let research: unknown = undefined
   let isFastModeRequest = isFastMode // Keep separate state as it may change if falling back
   let isAdvisorInProgress = false
+
+  if (getAPIProvider() === 'shanghaitechStart') {
+    startSessionActivity('api_call')
+    try {
+      attemptNumber = 1
+      start = Date.now()
+      attemptStartTimes.push(start)
+
+      const result = await createShanghaiTechAssistantMessage({
+        model: normalizeModelStringForAPI(options.model),
+        systemPrompt,
+        messages: messagesForAPI,
+        tools: allTools,
+        toolChoice: options.toolChoice as
+          | { type?: string; name?: string }
+          | undefined,
+        signal,
+      })
+
+      const assistantMessage: AssistantMessage = {
+        ...result.assistantMessage,
+        requestId: result.requestId,
+        message: {
+          ...result.assistantMessage.message,
+          id: result.requestId,
+          model: result.rawResponse.model ?? normalizeModelStringForAPI(options.model),
+          stop_reason: result.stopReason,
+        },
+        ...(advisorModel && { advisorModel }),
+      }
+
+      ttftMs = Date.now() - start
+      streamRequestId = result.requestId
+      responseHeaders = result.responseHeaders
+      usage = updateUsage(EMPTY_USAGE, result.usage as BetaMessageDeltaUsage)
+      stopReason = result.stopReason as BetaStopReason
+      costUSD += addToTotalSessionCost(
+        calculateUSDCost(resolvedModel, result.usage as unknown as BetaUsage),
+        result.usage as unknown as BetaUsage,
+        options.model,
+      )
+      newMessages.push(assistantMessage)
+      yield assistantMessage
+    } catch (error) {
+      const isAbort =
+        signal.aborted ||
+        (error instanceof Error && error.name === 'AbortError')
+
+      if (!isAbort) {
+        logAPIError({
+          error,
+          model: options.model,
+          messageCount: messagesForAPI.length,
+          messageTokens: tokenCountFromLastAPIResponse(messagesForAPI),
+          durationMs: Date.now() - start,
+          durationMsIncludingRetries: Date.now() - startIncludingRetries,
+          attempt: attemptNumber,
+          requestId: undefined,
+          clientRequestId: undefined,
+          didFallBackToNonStreaming: false,
+          queryTracking: options.queryTracking,
+          querySource: options.querySource,
+          llmSpan,
+          fastMode: isFastModeRequest,
+          previousRequestId,
+        })
+
+        yield getAssistantMessageFromError(error, options.model, {
+          messages,
+          messagesForAPI,
+        })
+      }
+
+      stopSessionActivity('api_call')
+      return
+    }
+
+    stopSessionActivity('api_call')
+
+    if (feature('CACHED_MICROCOMPACT') && cachedMCEnabled) {
+      markToolsSentToAPIState()
+    }
+
+    if (
+      streamRequestId &&
+      !getAgentContext() &&
+      (options.querySource.startsWith('repl_main_thread') ||
+        options.querySource === 'sdk')
+    ) {
+      setLastMainRequestId(streamRequestId)
+    }
+
+    const logMessageCount = messagesForAPI.length
+    const logMessageTokens = tokenCountFromLastAPIResponse(messagesForAPI)
+    void options.getToolPermissionContext().then(permissionContext => {
+      logAPISuccessAndDuration({
+        model:
+          (newMessages[0]?.message.model as string | undefined) ??
+          options.model,
+        preNormalizedModel: options.model,
+        usage,
+        start,
+        startIncludingRetries,
+        attempt: attemptNumber,
+        messageCount: logMessageCount,
+        messageTokens: logMessageTokens,
+        requestId: streamRequestId ?? null,
+        stopReason,
+        ttftMs,
+        didFallBackToNonStreaming: false,
+        querySource: options.querySource,
+        headers: responseHeaders,
+        costUSD,
+        queryTracking: options.queryTracking,
+        permissionMode: permissionContext.mode,
+        newMessages,
+        llmSpan,
+        globalCacheStrategy,
+        requestSetupMs: start - startIncludingRetries,
+        attemptStartTimes,
+        fastMode: isFastModeRequest,
+        previousRequestId,
+        betas: lastRequestBetas,
+      })
+    })
+
+    return
+  }
 
   try {
     queryCheckpoint('query_client_creation_start')

@@ -244,7 +244,8 @@ export function buildAPIProviderProperties(): Property[] {
     const providerLabel = {
       bedrock: 'AWS Bedrock',
       vertex: 'Google Vertex AI',
-      foundry: 'Microsoft Foundry'
+      foundry: 'Microsoft Foundry',
+      shanghaitechStart: 'ShanghaiTech Start'
     }[apiProvider];
     properties.push({
       label: 'API provider',
@@ -318,6 +319,14 @@ export function buildAPIProviderProperties(): Property[] {
     if (isEnvTruthy(process.env.CLAUDE_CODE_SKIP_FOUNDRY_AUTH)) {
       properties.push({
         value: 'Microsoft Foundry auth skipped'
+      });
+    }
+  } else if (apiProvider === 'shanghaitechStart') {
+    const shanghaitechBaseUrl = process.env.SHANGHAITECH_START_URL ?? process.env.ANTHROPIC_BASE_URL;
+    if (shanghaitechBaseUrl) {
+      properties.push({
+        label: 'ShanghaiTech start URL',
+        value: shanghaitechBaseUrl
       });
     }
   }

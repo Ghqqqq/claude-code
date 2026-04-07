@@ -27,7 +27,7 @@ Anthropic 官方 [Claude Code](https://docs.anthropic.com/en/docs/claude-code) C
 
 - [Bun](https://bun.sh/) >= 1.3.11
 - Node.js >= 18（部分依赖需要）
-- 有效的 Anthropic API Key（或 Bedrock / Vertex 凭据）
+- 有效的 Anthropic API Key（或 Bedrock / Vertex / Foundry / ShanghaiTech Start 凭据）
 
 ### 安装
 
@@ -52,6 +52,28 @@ bun run build
 ```
 
 构建产物输出到 `dist/cli.js`（~25.75 MB，5326 模块）。
+
+### ShanghaiTech Start Provider
+
+如果你要把一个自定义网关当作最终请求 URL 直接使用，例如：
+
+`https://genaiapi.shanghaitech.edu.cn/api/v1/start`
+
+可以启用 `shanghaitechStart` provider。最小配置示例见
+`examples/shanghaitech-start.env.example`。
+
+```bash
+export CLAUDE_CODE_USE_SHANGHAITECH_START=1
+export SHANGHAITECH_START_URL="https://genaiapi.shanghaitech.edu.cn/api/v1/start"
+export GENAI_API_KEY="your-api-key"
+export ANTHROPIC_BASE_URL="$SHANGHAITECH_START_URL"
+export ANTHROPIC_API_KEY="$GENAI_API_KEY"
+export ANTHROPIC_MODEL="gpt-5.3-codex"
+export ANTHROPIC_CUSTOM_MODEL_OPTION="gpt-5.3-codex"
+export ANTHROPIC_CUSTOM_MODEL_OPTION_NAME="GPT-5.3-codex"
+
+bun run src/entrypoints/cli.tsx --bare
+```
 
 ## 能力清单
 
@@ -270,7 +292,7 @@ bun run build
 
 | 服务 | 状态 | 说明 |
 |------|------|------|
-| API 客户端 (`services/api/`) | ✅ | 3400+ 行，4 个 provider |
+| API 客户端 (`services/api/`) | ✅ | 3400+ 行，5 个 provider |
 | MCP (`services/mcp/`) | ✅ | 24 个文件，12000+ 行 |
 | OAuth (`services/oauth/`) | ✅ | 完整 OAuth 流程 |
 | 插件 (`services/plugins/`) | ✅ | 基础设施完整，无内置插件 |

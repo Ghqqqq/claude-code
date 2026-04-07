@@ -14,9 +14,15 @@ import { logEvent } from '../services/analytics/index.js'
 import type { AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS } from '../services/analytics/metadata.js'
 import { getAPIMetadata } from '../services/api/claude.js'
 import { getAnthropicClient } from '../services/api/client.js'
+import { requestShanghaiTechSideQuery } from '../services/api/shanghaitechStart.js'
 import { getModelBetas, modelSupportsStructuredOutputs } from './betas.js'
 import { computeFingerprint } from './fingerprint.js'
 import { normalizeModelStringForAPI } from './model/model.js'
+import { getAPIProvider } from './model/providers.js'
+import {
+  createAssistantMessage,
+  createUserMessage,
+} from './messages.js'
 
 type MessageParam = Anthropic.MessageParam
 type TextBlockParam = Anthropic.TextBlockParam
@@ -121,11 +127,6 @@ export async function sideQuery(opts: SideQueryOptions): Promise<BetaMessage> {
     stop_sequences,
   } = opts
 
-  const client = await getAnthropicClient({
-    maxRetries,
-    model,
-    source: 'side_query',
-  })
   const betas = [...getModelBetas(model)]
   // Add structured-outputs beta if using output_format and provider supports it
   if (
@@ -178,6 +179,60 @@ export async function sideQuery(opts: SideQueryOptions): Promise<BetaMessage> {
 
   const normalizedModel = normalizeModelStringForAPI(model)
   const start = Date.now()
+
+  if (getAPIProvider() === 'shanghaitechStart') {
+    const shanghaitechMessages = messages.map(message =>
+      message.role === 'assistant'
+        ? createAssistantMessage({
+            content: Array.isArray(message.content)
+              ? (message.content as any)
+              : message.content,
+          })
+        : createUserMessage({
+            content: Array.isArray(message.content)
+              ? (message.content as any)
+              : message.content,
+          }),
+    )
+    const response = await requestShanghaiTechSideQuery({
+      model: normalizedModel,
+      systemPrompt: systemBlocks.map(block => block.text),
+      messages: shanghaitechMessages,
+      tools: (tools as BetaToolUnion[] | undefined) ?? [],
+      toolChoice: tool_choice as { type?: string; name?: string } | undefined,
+      signal,
+    })
+
+    const requestId =
+      (response as { _request_id?: string | null })._request_id ?? undefined
+    const now = Date.now()
+    const lastCompletion = getLastApiCompletionTimestamp()
+    logEvent('tengu_api_success', {
+      requestId:
+        requestId as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
+      querySource:
+        opts.querySource as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
+      model:
+        normalizedModel as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
+      inputTokens: response.usage.input_tokens,
+      outputTokens: response.usage.output_tokens,
+      cachedInputTokens: response.usage.cache_read_input_tokens ?? 0,
+      uncachedInputTokens: response.usage.cache_creation_input_tokens ?? 0,
+      durationMsIncludingRetries: now - start,
+      timeSinceLastApiCallMs:
+        lastCompletion !== null ? now - lastCompletion : undefined,
+    })
+    setLastApiCompletionTimestamp(now)
+
+    return response as unknown as BetaMessage
+  }
+
+  const client = await getAnthropicClient({
+    maxRetries,
+    model,
+    source: 'side_query',
+  })
+
   // biome-ignore lint/plugin: this IS the wrapper that handles OAuth attribution
   const response = await client.beta.messages.create(
     {
